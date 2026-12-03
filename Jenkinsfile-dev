@@ -1,0 +1,255 @@
+pipeline {
+    agent {
+        label 'linux-node-001'
+    }
+
+    parameters {
+        string(name: 'BRANCH', defaultValue: 'develop',
+               description: '代码分支：默认 develop，输入其他分支将覆盖默认值，如 release/1.0.0')
+        string(name: 'VERSION', defaultValue: '',
+               description: '版本号，手动输入，如 1.0.0（流水线自动拼接为 v1.0.0）')
+    }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timeout(time: 40, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        IMAGE_REGISTRY   = 'harbor.xingyueciyuan.com:5000'
+        IMAGE_NAMESPACE  = 'dev'
+        IMAGE_REPO       = 'playwith'
+        GIT_CRED         = 'git-https-auth'
+        HARBOR_CRED      = 'dev-playwith-harbor'
+        GIT_REPO_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
+        COMPOSE_FILE     = 'docker-compose/docker-compose-dev.yml'
+        STACK_NAME       = 'dev-playwith'
+        DOWNSTREAM_JOB   = 'std-playwith'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                script {
+                    env.RESOLVED_BRANCH = resolveBranch(params.BRANCH)
+                    echo "代码分支：${env.RESOLVED_BRANCH}（参数默认 develop，可被覆盖）"
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "*/${env.RESOLVED_BRANCH}"]],
+                        userRemoteConfigs: [[
+                            url: env.GIT_REPO_URL,
+                            credentialsId: env.GIT_CRED
+                        ]]
+                    ])
+                    env.GIT_COMMIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    echo "提交：${env.GIT_COMMIT_SHA}"
+                }
+            }
+        }
+
+        stage('Validate VERSION') {
+            steps {
+                script {
+                    env.VERSION_RAW = requireVersion(params.VERSION)
+                    echo "版本号: v${env.VERSION_RAW}"
+                }
+            }
+        }
+
+        stage('Resolve Image Tag') {
+            steps {
+                script {
+                    env.GIT_SHORT  = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.BUILD_TS   = sh(script: 'date +%Y%m%d%H%M%S', returnStdout: true).trim()
+                    env.IMAGE_TAG  = "v${env.VERSION_RAW}-${env.BUILD_TS}-${env.GIT_SHORT}"
+                    env.IMAGE_REF  = "${env.IMAGE_REGISTRY}/${env.IMAGE_NAMESPACE}/${env.IMAGE_REPO}:${env.IMAGE_TAG}"
+                    assertTagUsable(env.IMAGE_TAG, env.IMAGE_REF)
+                    echo "短哈希：${env.GIT_SHORT} | 构建时间戳：${env.BUILD_TS}"
+                    echo "镜像全称：${env.IMAGE_REF}"
+                }
+            }
+        }
+
+        stage('Maven Build') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        --cgroupns host \
+                        -v "$WORKSPACE":/workspace \
+                        -v /home/jenkins/maven-cache:/maven-repo \
+                        -w /workspace \
+                        -u "$(id -u):$(id -g)" \
+                        -e HOME=/tmp \
+                        -e MAVEN_CONFIG=/tmp/.m2 \
+                        maven:3.9-eclipse-temurin-17 \
+                        mvn clean install -Dmaven.test.skip=true -T 1C -Dmaven.repo.local=/maven-repo
+                '''
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh """
+                    docker build \
+                        --build-arg BUILD_VERSION=${env.IMAGE_TAG} \
+                        -t ${env.IMAGE_REF} \
+                        -f docker/Dockerfile .
+                """
+                sh "docker image inspect ${env.IMAGE_REF} > /dev/null"
+            }
+        }
+
+        stage('Push to Harbor dev') {
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set +x
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                docker push ${env.IMAGE_REF}
+                            """
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy dev-stack') {
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            // 注入镜像全称部署；--with-registry-auth 让 worker 节点可拉取私有仓库镜像
+                            sh """
+                                set -eu
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                IMAGE_REF=${env.IMAGE_REF} docker stack deploy \
+                                    --with-registry-auth \
+                                    --compose-file ${env.COMPOSE_FILE} \
+                                    ${env.STACK_NAME}
+                            """
+                            waitForStackReady(env.STACK_NAME, 240)
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Trigger std-job') {
+            steps {
+                script {
+                    build job: env.DOWNSTREAM_JOB, wait: false, parameters: [
+                        string(name: 'IMAGE_REF', value: env.IMAGE_REF)
+                    ]
+                    echo "已触发 ${env.DOWNSTREAM_JOB}，镜像：${env.IMAGE_REF}"
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Dev 完成 | 分支 ${env.RESOLVED_BRANCH} | 镜像 ${env.IMAGE_REF}"
+        }
+        failure {
+            echo "Dev 失败 | 分支 ${env.RESOLVED_BRANCH} | 镜像 ${env.IMAGE_REF}"
+        }
+        always {
+            script {
+                if (env.IMAGE_REF) {
+                    sh(script: "docker rmi -f ${env.IMAGE_REF} > /dev/null 2>&1 || true", returnStatus: true)
+                }
+            }
+        }
+    }
+}
+
+// ================= 本地工具函数（自包含，不依赖 Shared Library） =================
+
+/** 分支解析：空值回退 develop，用户输入的分支优先 */
+def resolveBranch(String raw) {
+    String branch = (raw ?: '').trim()
+    if (!branch) {
+        branch = 'develop'
+    }
+    if (branch.contains(' ')) {
+        error("BRANCH 不能包含空格：${branch}")
+    }
+    return branch
+}
+
+/** VERSION 手输校验：必须形如 1.0.0；若误带 v 前缀则自动去除 */
+def requireVersion(String raw) {
+    String version = (raw ?: '').trim()
+    if (!version) {
+        error('VERSION 不能为空：请手动输入版本号，如 1.0.0')
+    }
+    if (version.startsWith('v') || version.startsWith('V')) {
+        version = version.substring(1).trim()
+        echo "已自动去除 VERSION 中的 v 前缀，实际使用：${version}"
+    }
+    List<String> parts = version.split('\\.', -1) as List
+    if (parts.size() != 3 || parts.any { it.isEmpty() || !it.isInteger() }) {
+        error("VERSION 格式非法：${version}，应为 x.y.z，如 1.0.0")
+    }
+    return version
+}
+
+/** 标签兜底校验：禁止 latest / 空标签 */
+def assertTagUsable(String tag, String imageRef) {
+    if (!tag || tag.trim().toLowerCase() == 'latest') {
+        error("禁止使用 latest 或空标签：${imageRef}")
+    }
+}
+
+/** 等待 Swarm Stack 所有服务副本数达标 */
+def waitForStackReady(String stackName, int timeoutSeconds) {
+    int elapsed = 0
+    int step = 6
+    while (elapsed < timeoutSeconds) {
+        String status = sh(
+            script: "docker stack services ${stackName} --format '{{.Name}} {{.Replicas}}' 2>/dev/null || true",
+            returnStdout: true
+        ).trim()
+        if (status) {
+            echo "副本状态（${elapsed}s）：\n${status}"
+            boolean allReady = true
+            for (String line : status.split('\n')) {
+                List<String> tokens = line.trim().split('\\s+') as List
+                if (tokens.size() < 2) {
+                    allReady = false
+                    break
+                }
+                List<String> parts = tokens[-1].split('/') as List
+                if (parts.size() != 2 || (parts[0].trim() as int) < (parts[1].trim() as int)) {
+                    allReady = false
+                    break
+                }
+            }
+            if (allReady) {
+                echo "${stackName} 全部副本已就绪"
+                return
+            }
+        }
+        sleep(time: step, unit: 'SECONDS')
+        elapsed += step
+    }
+    sh "docker stack services ${stackName} || true"
+    error("${stackName} 未在 ${timeoutSeconds}s 内达成期望副本数")
+}

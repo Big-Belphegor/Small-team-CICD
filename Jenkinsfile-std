@@ -1,0 +1,197 @@
+/**
+ * Jenkinsfile-std — Std Job（独立 Pipeline，自包含，无 Shared Library 依赖）
+ *
+ * 触发：dev-job 自动触发（携带 IMAGE_REF）/ 手动参数化构建
+ * 流程：校验并解析镜像 → Retag dev→std → 部署 std-stack
+ *
+ * 镜像：harbor.example.com/dev/myapp:v1.0.0-20261202143000-a1b2c3d
+ *   晋升后 → harbor.example.com/std/myapp:v1.0.0-20261202143000-a1b2c3d（tag 不变，仅 namespace 变化）
+ *
+ * 依赖：Agent std-swarm-agent；Credential harbor-std-cred（std push + dev pull）
+ */
+
+pipeline {
+    agent { label 'std-swarm-agent' }
+
+    parameters {
+        string(name: 'IMAGE_REF', defaultValue: '',
+               description: '镜像全称，如 harbor.example.com/dev/myapp:v1.0.0-20261202143000-a1b2c3d（Dev Job 自动传入）')
+    }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timeout(time: 30, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        IMAGE_REGISTRY = 'harbor.example.com'
+        SRC_NAMESPACE  = 'dev'
+        DST_NAMESPACE  = 'std'
+        HARBOR_CRED    = 'harbor-std-cred'
+        COMPOSE_FILE   = 'docker-compose/docker-compose-std.yml'
+        STACK_NAME     = 'std-stack'
+    }
+
+    stages {
+
+        stage('Validate Image') {
+            steps {
+                script {
+                    Map ref = parseImageRef(params.IMAGE_REF)
+                    env.SRC_IMAGE  = ref.full
+                    env.IMAGE_TAG  = ref.tag
+                    env.DST_IMAGE  = "${ref.registry}/${env.DST_NAMESPACE}/${ref.repo}:${ref.tag}"
+                    env.SKIP_RETAG = (ref.namespace == env.DST_NAMESPACE).toString()
+                    echo "来源镜像：${env.SRC_IMAGE}"
+                    echo "目标镜像：${env.DST_IMAGE}"
+                    echo "标签：${env.IMAGE_TAG}（不可变，禁止 latest）"
+                }
+            }
+        }
+
+        stage('Retag dev → std') {
+            when { expression { env.SKIP_RETAG != 'true' } }
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            // Retag = pull → tag → push，不物理复制镜像
+                            sh """
+                                set -eu
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                docker pull ${env.SRC_IMAGE}
+                                docker tag ${env.SRC_IMAGE} ${env.DST_IMAGE}
+                                docker push ${env.DST_IMAGE}
+                            """
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+            post {
+                always {
+                    script {
+                        sh(script: "docker rmi -f ${env.SRC_IMAGE} ${env.DST_IMAGE} > /dev/null 2>&1 || true", returnStatus: true)
+                    }
+                }
+            }
+        }
+
+        stage('Deploy std-stack') {
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set -eu
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                IMAGE_REF=${env.DST_IMAGE} docker stack deploy \
+                                    --with-registry-auth \
+                                    --compose-file ${env.COMPOSE_FILE} \
+                                    ${env.STACK_NAME}
+                            """
+                            waitForStackReady(env.STACK_NAME, 240)
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Std 完成 | 镜像 ${env.DST_IMAGE}"
+        }
+        failure {
+            echo "Std 失败 | 入参 ${params.IMAGE_REF}"
+        }
+    }
+}
+
+// ================= 本地工具函数（自包含，不依赖 Shared Library） =================
+
+/** 解析镜像全称：{registry}/{namespace}/{repo}:{tag}，兼容带端口的 registry */
+def parseImageRef(String raw) {
+    String image = (raw ?: '').trim()
+    if (!image) {
+        error('IMAGE_REF 不能为空：请填写镜像全称，如 harbor.example.com/dev/myapp:v1.0.0-20261202143000-a1b2c3d')
+    }
+    int slash = image.lastIndexOf('/')
+    int colon = image.lastIndexOf(':')
+    if (slash < 0 || colon < slash) {
+        error("IMAGE_REF 缺少 tag：${image}，期望 {registry}/{namespace}/{repo}:{tag}")
+    }
+    String tag      = image.substring(colon + 1).trim()
+    String namePart = image.substring(0, colon)
+    List<String> segs = namePart.split('/') as List
+    if (segs.size() < 3) {
+        error("IMAGE_REF 格式非法：${image}，期望 {registry}/{namespace}/{repo}:{tag}")
+    }
+    String registry  = segs[0]
+    String repo      = segs[-1]
+    String namespace = segs[1..-2].join('/')
+
+    if (!tag || tag.toLowerCase() == 'latest') {
+        error("禁止使用 latest 或空标签：${image}")
+    }
+    List<String> allowed = [env.SRC_NAMESPACE, env.DST_NAMESPACE]
+    if (!allowed.contains(namespace)) {
+        error("源命名空间应为 ${allowed.join(' 或 ')}，实际为 ${namespace}：${image}")
+    }
+    return [
+        registry : registry,
+        namespace: namespace,
+        repo     : repo,
+        tag      : tag,
+        full     : image
+    ]
+}
+
+/** 等待 Swarm Stack 所有服务副本数达标 */
+def waitForStackReady(String stackName, int timeoutSeconds) {
+    int elapsed = 0
+    int step = 6
+    while (elapsed < timeoutSeconds) {
+        String status = sh(
+            script: "docker stack services ${stackName} --format '{{.Name}} {{.Replicas}}' 2>/dev/null || true",
+            returnStdout: true
+        ).trim()
+        if (status) {
+            echo "副本状态（${elapsed}s）：\n${status}"
+            boolean allReady = true
+            for (String line : status.split('\n')) {
+                List<String> tokens = line.trim().split('\\s+') as List
+                if (tokens.size() < 2) {
+                    allReady = false
+                    break
+                }
+                List<String> parts = tokens[-1].split('/') as List
+                if (parts.size() != 2 || (parts[0].trim() as int) < (parts[1].trim() as int)) {
+                    allReady = false
+                    break
+                }
+            }
+            if (allReady) {
+                echo "${stackName} 全部副本已就绪"
+                return
+            }
+        }
+        sleep(time: step, unit: 'SECONDS')
+        elapsed += step
+    }
+    sh "docker stack services ${stackName} || true"
+    error("${stackName} 未在 ${timeoutSeconds}s 内达成期望副本数")
+}

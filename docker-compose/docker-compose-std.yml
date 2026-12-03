@@ -1,0 +1,59 @@
+## Std 环境 Swarm Stack 部署文件
+## 镜像全称由 Pipeline 通过环境变量 IMAGE_REF 注入，docker stack deploy 读取进程环境完成替换
+## 示例: IMAGE_REF=harbor.example.com/std/myapp:v1.0.0-20261202143000-a1b2c3d \
+##       docker stack deploy --with-registry-auth --compose-file docker-compose-std.yml std-stack
+
+version: "3.8"
+
+services:
+  xycy-app:
+    image: ${IMAGE_REF}
+    environment:
+      - SPRING_PROFILES_ACTIVE=std
+      - JAVA_OPTS=-Xms1024m -Xmx2048m
+    ports:
+      - target: 8080
+        published: 8080
+        mode: ingress
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      placement:
+        max_replicas_per_node: 1
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    networks:
+      - std-net
+
+networks:
+  std-net:
+    driver: overlay
+    attachable: true

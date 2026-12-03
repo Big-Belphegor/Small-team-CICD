@@ -1,0 +1,235 @@
+/**
+ * Jenkinsfile-prod — Prod Job（独立 Pipeline，自包含，无 Shared Library 依赖）
+ *
+ * 触发：手动参数化构建（输入待上线的 std 命名空间镜像全称）
+ * 流程：校验并解析镜像 → 读取当前 Prod 运行镜像 → 记录 PREVIOUS_PROD_TAG
+ *       → Retag std→prod → 部署 prod-stack
+ *
+ * 镜像：harbor.example.com/prod/myapp:v1.0.0-20261202143000-a1b2c3d（tag 不变，仅 namespace 变化）
+ *
+ * 记录文件：$JENKINS_HOME/data/xycy-prod-tag-history.txt（Master 节点，保留最近 20 条）
+ *
+ * 依赖：Agent prod-swarm-agent、master；Credential harbor-prod-cred（prod push + std pull）
+ */
+
+pipeline {
+    agent { label 'prod-swarm-agent' }
+
+    parameters {
+        string(name: 'IMAGE_REF', defaultValue: '',
+               description: '待上线镜像全称（std 命名空间），如 harbor.example.com/std/myapp:v1.0.0-20261202143000-a1b2c3d')
+    }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timeout(time: 40, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        IMAGE_REGISTRY = 'harbor.example.com'
+        SRC_NAMESPACE  = 'std'
+        DST_NAMESPACE  = 'prod'
+        HARBOR_CRED    = 'harbor-prod-cred'
+        COMPOSE_FILE   = 'docker-compose/docker-compose-prod.yml'
+        STACK_NAME     = 'prod-stack'
+    }
+
+    stages {
+
+        stage('Validate Image') {
+            steps {
+                script {
+                    Map ref = parseImageRef(params.IMAGE_REF)
+                    env.SRC_IMAGE  = ref.full
+                    env.IMAGE_TAG  = ref.tag
+                    env.DST_IMAGE  = "${ref.registry}/${env.DST_NAMESPACE}/${ref.repo}:${ref.tag}"
+                    env.SKIP_RETAG = (ref.namespace == env.DST_NAMESPACE).toString()
+                    echo "来源镜像：${env.SRC_IMAGE}"
+                    echo "目标镜像：${env.DST_IMAGE}"
+                    echo "标签：${env.IMAGE_TAG}（不可变，禁止 latest）"
+                }
+            }
+        }
+
+        stage('Read Current Prod Image') {
+            steps {
+                script {
+                    String current = sh(
+                        script: "docker stack services ${env.STACK_NAME} --format '{{.Image}}' 2>/dev/null | head -n 1 || true",
+                        returnStdout: true
+                    ).trim()
+                    env.PREVIOUS_PROD_IMAGE = current ?: 'none'
+                    echo "当前 Prod 运行镜像：${env.PREVIOUS_PROD_IMAGE}"
+                }
+            }
+        }
+
+        stage('Record Previous Prod Tag') {
+            agent { label 'master' }
+            steps {
+                script {
+                    recordProdTag(env.PREVIOUS_PROD_IMAGE, env.DST_IMAGE)
+                }
+            }
+        }
+
+        stage('Retag std → prod') {
+            when { expression { env.SKIP_RETAG != 'true' } }
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set -eu
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                docker pull ${env.SRC_IMAGE}
+                                docker tag ${env.SRC_IMAGE} ${env.DST_IMAGE}
+                                docker push ${env.DST_IMAGE}
+                            """
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+            post {
+                always {
+                    script {
+                        sh(script: "docker rmi -f ${env.SRC_IMAGE} ${env.DST_IMAGE} > /dev/null 2>&1 || true", returnStatus: true)
+                    }
+                }
+            }
+        }
+
+        stage('Deploy prod-stack') {
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set -eu
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                IMAGE_REF=${env.DST_IMAGE} docker stack deploy \
+                                    --with-registry-auth \
+                                    --compose-file ${env.COMPOSE_FILE} \
+                                    ${env.STACK_NAME}
+                            """
+                            waitForStackReady(env.STACK_NAME, 300)
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Prod 完成 | 新镜像 ${env.DST_IMAGE} | 上一版本 ${env.PREVIOUS_PROD_IMAGE}"
+        }
+        failure {
+            echo "Prod 失败 | 入参 ${params.IMAGE_REF} | Swarm 已按 failure_action=rollback 自动兜底"
+        }
+    }
+}
+
+// ================= 本地工具函数（自包含，不依赖 Shared Library） =================
+
+/** 解析镜像全称：{registry}/{namespace}/{repo}:{tag}，兼容带端口的 registry */
+def parseImageRef(String raw) {
+    String image = (raw ?: '').trim()
+    if (!image) {
+        error('IMAGE_REF 不能为空：请填写镜像全称，如 harbor.example.com/std/myapp:v1.0.0-20261202143000-a1b2c3d')
+    }
+    int slash = image.lastIndexOf('/')
+    int colon = image.lastIndexOf(':')
+    if (slash < 0 || colon < slash) {
+        error("IMAGE_REF 缺少 tag：${image}，期望 {registry}/{namespace}/{repo}:{tag}")
+    }
+    String tag      = image.substring(colon + 1).trim()
+    String namePart = image.substring(0, colon)
+    List<String> segs = namePart.split('/') as List
+    if (segs.size() < 3) {
+        error("IMAGE_REF 格式非法：${image}，期望 {registry}/{namespace}/{repo}:{tag}")
+    }
+    String registry  = segs[0]
+    String repo      = segs[-1]
+    String namespace = segs[1..-2].join('/')
+
+    if (!tag || tag.toLowerCase() == 'latest') {
+        error("禁止使用 latest 或空标签：${image}")
+    }
+    List<String> allowed = [env.SRC_NAMESPACE, env.DST_NAMESPACE]
+    if (!allowed.contains(namespace)) {
+        error("源命名空间应为 ${allowed.join(' 或 ')}，实际为 ${namespace}：${image}")
+    }
+    return [
+        registry : registry,
+        namespace: namespace,
+        repo     : repo,
+        tag      : tag,
+        full     : image
+    ]
+}
+
+/** 追加 PREVIOUS_PROD_TAG 记录，保留最近 20 条（在 master 节点执行） */
+def recordProdTag(String previousImage, String newImage) {
+    sh """
+        set -eu
+        HISTORY_DIR="\${JENKINS_HOME}/data"
+        HISTORY_FILE="\${HISTORY_DIR}/xycy-prod-tag-history.txt"
+        mkdir -p "\${HISTORY_DIR}"
+        printf '%s\\t%s\\t%s\\n' "\$(date '+%Y-%m-%d %H:%M:%S')" "${previousImage}" "${newImage}" >> "\${HISTORY_FILE}"
+        tail -n 20 "\${HISTORY_FILE}" > "\${HISTORY_FILE}.tmp"
+        mv "\${HISTORY_FILE}.tmp" "\${HISTORY_FILE}"
+        echo "已记录上一版本：${previousImage} → 本次上线：${newImage}"
+        tail -n 5 "\${HISTORY_FILE}"
+    """
+}
+
+/** 等待 Swarm Stack 所有服务副本数达标 */
+def waitForStackReady(String stackName, int timeoutSeconds) {
+    int elapsed = 0
+    int step = 6
+    while (elapsed < timeoutSeconds) {
+        String status = sh(
+            script: "docker stack services ${stackName} --format '{{.Name}} {{.Replicas}}' 2>/dev/null || true",
+            returnStdout: true
+        ).trim()
+        if (status) {
+            echo "副本状态（${elapsed}s）：\n${status}"
+            boolean allReady = true
+            for (String line : status.split('\n')) {
+                List<String> tokens = line.trim().split('\\s+') as List
+                if (tokens.size() < 2) {
+                    allReady = false
+                    break
+                }
+                List<String> parts = tokens[-1].split('/') as List
+                if (parts.size() != 2 || (parts[0].trim() as int) < (parts[1].trim() as int)) {
+                    allReady = false
+                    break
+                }
+            }
+            if (allReady) {
+                echo "${stackName} 全部副本已就绪"
+                return
+            }
+        }
+        sleep(time: step, unit: 'SECONDS')
+        elapsed += step
+    }
+    sh "docker stack services ${stackName} || true"
+    error("${stackName} 未在 ${timeoutSeconds}s 内达成期望副本数")
+}
