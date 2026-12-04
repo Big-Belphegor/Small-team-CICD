@@ -92,11 +92,23 @@ pipeline {
 
         stage('Docker Build') {
             steps {
+                echo "获取 Devops 模版文件"
+                dir('xycy-devops') {
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "*/master"]],
+                        userRemoteConfigs: [[
+                            url: 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git',
+                            credentialsId: env.GIT_CRED
+                        ]]
+                    ])
+                }
                 sh """
                     docker build \
-                        --build-arg BUILD_VERSION=${env.IMAGE_TAG} \
+                        --build-arg JAR_PATH=${env.IMAGE_REPO}/${env.IMAGE_REPO}-service/target \
+                        --build-arg SERVICE_NAME=${env.IMAGE_REPO} \
                         -t ${env.IMAGE_REF} \
-                        -f docker/Dockerfile .
+                        -f xycy-devops/docker/service/Dockerfile .
                 """
                 sh "docker image inspect ${env.IMAGE_REF} > /dev/null"
             }
