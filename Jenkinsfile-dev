@@ -25,7 +25,7 @@ pipeline {
         HARBOR_CRED      = 'harbor-auth'
         GIT_REPO_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
         MANIFEST_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
-        COMPOSE_FILE     = 'xycy-devops/docker-compose/docker-compose-dev.yml'
+        COMPOSE_FILE     = 'xycy-devops/docker-compose/playwith/docker-compose-dev.yml'
         DOCKER_FILE      = 'xycy-devops/docker/service/Dockerfile'
         ENV_FILE         = 'xycy-devops/env/dev/.env'
         STACK_NAME       = 'playwith'
