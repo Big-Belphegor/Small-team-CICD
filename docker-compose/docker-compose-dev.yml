@@ -1,26 +1,4 @@
-# ── Docker Swarm 部署文件（SkyWalking 接入版）──
-# 基于 docker-swarm.yml，为 4 个 Java 服务接入 SkyWalking Java Agent。
-#
-# 部署命令：
-#   docker stack deploy -c docker-swarm-sw.yml playwith
-#
-# 前提条件：
-#   1. 镜像由带 agent 的流水线构建（基础镜像 oracle-jdk17-skywalking，
-#      见 skywalking_docker_compose/pipeline/playwith_java_pipeline_skywalking.groovy）
-#   2. 在 .env 中配置 OAP 地址：
-#      OAP_ADDR=<SkyWalking 所在主机IP>:11800
-#
-# 说明：
-#   - 与 docker-swarm.yml 共用 stack 名 playwith，部署会整体重建服务
-#   - 回滚到原配置：docker stack deploy -c docker-swarm.yml playwith
-#   - Agent 已打进镜像（/app/skywalking-agent/），无需挂载
-
 services:
-  # ═══════════════════════════════════════════════
-  # Java 业务服务（JAR 已打入镜像，每主机 2 个副本）
-  # ═══════════════════════════════════════════════
-
-  # playwith-service (JDK 17)
   playwith-service:
     image: ${IMAGE_REF}
     ulimits:
@@ -32,7 +10,7 @@ services:
       - "mysql:${MYSQL_HOST}"
       - "rabbitmq:${RABBITMQ_HOST}"
     volumes:
-      - ./logs/playwith-service:/app/logs
+      - /home/jenkins/serivces/logs/playwith-service:/app/logs
     environment:
       - TZ=Asia/Shanghai
     command: >
@@ -61,7 +39,6 @@ services:
       /app/playwith-service.jar
       --logging.file.name=/app/logs/playwith-service.log
     deploy:
-      # global 模式：每个可用主机 1 个实例（副本数随节点数自动伸缩，新增节点自动扩容）
       mode: global
       labels:
         # 注册到 Traefik 入口代理：TCP 透传 9999 → 本服务
@@ -109,9 +86,6 @@ services:
         order: start-first
         failure_action: rollback
 
-# ═══════════════════════════════════════════════
-# 网络
-# ═══════════════════════════════════════════════
 networks:
   default:
     driver: overlay

@@ -27,7 +27,8 @@ pipeline {
         MANIFEST_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
         COMPOSE_FILE     = 'xycy-devops/docker-compose/docker-compose-dev.yml'
         DOCKER_FILE      = 'xycy-devops/docker/service/Dockerfile'
-        STACK_NAME       = 'dev-playwith'
+        ENV_FILE         = 'xycy-devops/env/dev/.env'
+        STACK_NAME       = 'playwith'
         DOWNSTREAM_JOB   = 'std-playwith'
     }
 
@@ -116,7 +117,7 @@ pipeline {
                 sh """
                     docker build \
                         --build-arg JAR_PATH=${env.IMAGE_REPO}/${env.IMAGE_REPO}-service/target \
-                        --build-arg SERVICE_NAME=${env.IMAGE_REPO} \
+                        --build-arg SERVICE_NAME=${env.IMAGE_REPO}-service \
                         -t ${env.IMAGE_REF} \
                         -f ${env.DOCKER_FILE} .
                 """
@@ -157,6 +158,9 @@ pipeline {
                         try {
                             // 注入镜像全称部署；--with-registry-auth 让 worker 节点可拉取私有仓库镜像
                             sh """
+                                set -a
+                                source ${env.ENV_FILE}
+                                set +a
                                 set -eu
                                 printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
                                 IMAGE_REF=${env.IMAGE_REF} docker stack deploy \
