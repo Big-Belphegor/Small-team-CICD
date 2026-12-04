@@ -171,22 +171,21 @@ pipeline {
         stage('Deploy stack') {
             steps {
                 script {
-                    // 标识服务在docker-compose.yaml中替换image
-                    def IMAGEPOINT = env.SERVICE_NAME.replaceAll('-', '')
                     withCredentials([usernamePassword(
                         credentialsId: env.HARBOR_CRED,
                         usernameVariable: 'HARBOR_USER',
                         passwordVariable: 'HARBOR_PASS'
                     )]) {
                         try {
-                            // 注入镜像全称部署；--with-registry-auth 让 worker 节点可拉取私有仓库镜像
                             sh """
                                 set -a
                                 source ${env.ENV_FILE}
                                 set +a
                                 set -eu
+                                # 替换匹配成本次构建镜像
+                                sed -i 's|\${${env.IMAGEPOINT}}|${env.IMAGE_REF}|' ${env.COMPOSE_FILE}
                                 printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
-                                ${IMAGEPOINT}=${env.IMAGE_REF} docker stack deploy \
+                                docker stack deploy \
                                     --with-registry-auth \
                                     --compose-file ${env.COMPOSE_FILE} \
                                     ${env.STACK_NAME}
