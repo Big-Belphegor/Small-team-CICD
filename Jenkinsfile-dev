@@ -8,11 +8,16 @@ pipeline {
                description: '代码分支：默认 develop，输入其他分支将覆盖默认值，如 release/1.0.0')
         string(name: 'VERSION', defaultValue: '',
                description: '版本号，手动输入，如 1.0.0（流水线自动拼接为 v1.0.0）')
+        choice(
+            name: 'SERVICE_NAME',
+            choices: ['playwith', 'playwith-gateway', 'playwith-talk', 'playwith-voiceroom'],
+            description: '选择部署服务名称'
+        )
     }
 
     options {
         timestamps()
-        buildDiscarder(logRotator(numToKeepStr: '30'))
+        buildDiscarder(logRotator(numToKeepStr: '7'))
         timeout(time: 40, unit: 'MINUTES')
         disableConcurrentBuilds()
     }
@@ -20,20 +25,18 @@ pipeline {
     environment {
         IMAGE_REGISTRY   = 'harbor.dev.local:8090'
         IMAGE_NAMESPACE  = 'dev'
-        IMAGE_REPO       = 'playwith'
+        IMAGE_REPO       = "${params.SERVICE_NAME}"
         GIT_CRED         = 'git-https-auth'
         HARBOR_CRED      = 'harbor-auth'
         GIT_REPO_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
         MANIFEST_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
-        COMPOSE_FILE     = 'xycy-devops/docker-compose/playwith/docker-compose-dev.yml'
-        DOCKER_FILE      = 'xycy-devops/docker/service/Dockerfile'
+        COMPOSE_FILE     = 'xycy-devops/docker-compose/java/docker-compose-dev.yml'
+        DOCKER_FILE      = 'xycy-devops/docker/java/Dockerfile'
         ENV_FILE         = 'xycy-devops/env/dev/.env'
         STACK_NAME       = 'playwith'
-        DOWNSTREAM_JOB   = 'std-playwith'
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 script {
@@ -90,7 +93,6 @@ pipeline {
                             ]]
                         ])
                     }
-                    sh "pwd && ls"
                 }
             }
         }
@@ -125,7 +127,7 @@ pipeline {
             }
         }
 
-        stage('Push to Harbor dev') {
+        stage('Push to Harbor') {
             steps {
                 script {
                     withCredentials([usernamePassword(
@@ -147,7 +149,7 @@ pipeline {
             }
         }
 
-        stage('Deploy dev-stack') {
+        stage('Deploy stack') {
             steps {
                 script {
                     withCredentials([usernamePassword(
@@ -173,17 +175,6 @@ pipeline {
                             sh "docker logout ${env.IMAGE_REGISTRY} || true"
                         }
                     }
-                }
-            }
-        }
-
-        stage('Trigger std-job') {
-            steps {
-                script {
-                    build job: env.DOWNSTREAM_JOB, wait: false, parameters: [
-                        string(name: 'IMAGE_REF', value: env.IMAGE_REF)
-                    ]
-                    echo "已触发 ${env.DOWNSTREAM_JOB}，镜像：${env.IMAGE_REF}"
                 }
             }
         }

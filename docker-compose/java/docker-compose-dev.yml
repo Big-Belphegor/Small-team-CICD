@@ -10,7 +10,7 @@ services:
       - "mysql:${MYSQL_HOST}"
       - "rabbitmq:${RABBITMQ_HOST}"
     volumes:
-      - /home/jenkins/serivces/logs/playwith-service:/app/logs
+      - /home/jenkins/serivces/logs/java-java:/app/logs
     environment:
       - TZ=Asia/Shanghai
     command: >
@@ -43,10 +43,10 @@ services:
       labels:
         # 注册到 Traefik 入口代理：TCP 透传 9999 → 本服务
         - "traefik.enable=true"
-        - "traefik.tcp.routers.playwith.entrypoints=playwith"
-        - "traefik.tcp.routers.playwith.rule=HostSNI(`*`)"
-        - "traefik.tcp.routers.playwith.service=playwith-svc"
-        - "traefik.tcp.services.playwith-svc.loadbalancer.server.port=9999"
+        - "traefik.tcp.routers.java.entrypoints=java"
+        - "traefik.tcp.routers.java.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.java.java=java-svc"
+        - "traefik.tcp.services.java-svc.loadbalancer.server.port=9999"
       resources:
         limits:
           memory: 4096M
@@ -89,5 +89,5 @@ services:
 networks:
   default:
     driver: overlay
-    # 显式命名，供 Traefik providers.docker.network 引用（栈名固定为 playwith）
+    # 显式命名，供 Traefik providers.docker.network 引用（栈名固定为 java）
     name: playwith_default
