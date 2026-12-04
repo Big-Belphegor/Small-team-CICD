@@ -1,6 +1,6 @@
 services:
   playwith-service:
-    image: ${IMAGE_REF}
+    image: ${playwith}
     ulimits:
       nofile:
         soft: 65536

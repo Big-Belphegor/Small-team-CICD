@@ -165,7 +165,7 @@ pipeline {
                                 set +a
                                 set -eu
                                 printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
-                                IMAGE_REF=${env.IMAGE_REF} docker stack deploy \
+                                ${env.IMAGE_REPO}=${env.IMAGE_REF} docker stack deploy \
                                     --with-registry-auth \
                                     --compose-file ${env.COMPOSE_FILE} \
                                     ${env.STACK_NAME}

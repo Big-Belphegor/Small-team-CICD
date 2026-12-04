@@ -1,59 +1,441 @@
-## Prod 环境 Swarm Stack 部署文件
-## 镜像全称由 Pipeline 通过环境变量 IMAGE_REF 注入，docker stack deploy 读取进程环境完成替换
-## 示例: IMAGE_REF=harbor.example.com/prod/myapp:v1.0.0-20261202143000-a1b2c3d \
-##       docker stack deploy --with-registry-auth --compose-file docker-compose-prod.yml prod-stack
-
-version: "3.8"
+# ── Docker Swarm 部署文件（SkyWalking 接入版）──
+# 基于 docker-swarm.yml，为 4 个 Java 服务接入 SkyWalking Java Agent。
+#
+# 部署命令：
+#   docker stack deploy -c docker-swarm-sw.yml playwith
+#
+# 前提条件：
+#   1. 镜像由带 agent 的流水线构建（基础镜像 oracle-jdk17-skywalking，
+#      见 skywalking_docker_compose/pipeline/playwith_java_pipeline_skywalking.groovy）
+#   2. 在 .env 中配置 OAP 地址：
+#      OAP_ADDR=<SkyWalking 所在主机IP>:11800
+#
+# 说明：
+#   - 与 docker-swarm.yml 共用 stack 名 playwith，部署会整体重建服务
+#   - 回滚到原配置：docker stack deploy -c docker-swarm.yml playwith
+#   - Agent 已打进镜像（/app/skywalking-agent/），无需挂载
 
 services:
-  xycy-app:
-    image: ${IMAGE_REF}
+  # ═══════════════════════════════════════════════
+  # Java 业务服务（JAR 已打入镜像，每主机 2 个副本）
+  # ═══════════════════════════════════════════════
+
+  # playwith-service (JDK 17)
+  playwith-service:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-service:latest
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - ./logs/playwith-service:/app/logs
     environment:
-      - SPRING_PROFILES_ACTIVE=prod
-      - JAVA_OPTS=-Xms2048m -Xmx4096m
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -javaagent:/app/skywalking-agent/skywalking-agent.jar
+      -Dskywalking.agent.service_name=swarm-playwith-service
+      -Dskywalking.collector.backend_service=${OAP_ADDR}
+      -Xms2048m
+      -Xmx2560m
+      -XX:MaxMetaspaceSize=384m
+      -XX:MaxDirectMemorySize=256m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/bin/playwith-service.jar
+      --logging.file.name=/app/logs/playwith-service.log
+    deploy:
+      # global 模式：每个可用主机 1 个实例（副本数随节点数自动伸缩，新增节点自动扩容）
+      mode: global
+      labels:
+        # 注册到 Traefik 入口代理：TCP 透传 9999 → 本服务
+        - "traefik.enable=true"
+        - "traefik.tcp.routers.playwith.entrypoints=playwith"
+        - "traefik.tcp.routers.playwith.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.playwith.service=playwith-svc"
+        - "traefik.tcp.services.playwith-svc.loadbalancer.server.port=9999"
+      resources:
+        limits:
+          memory: 4096M
+        reservations:
+          memory: 1024M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  # playwith-talk-service (JDK 8)
+  playwith-talk-service:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-talk-service:latest
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - ./logs/playwith-talk-service:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -javaagent:/app/skywalking-agent/skywalking-agent.jar
+      -Dskywalking.agent.service_name=swarm-playwith-talk-service
+      -Dskywalking.collector.backend_service=${OAP_ADDR}
+      -Xms512m
+      -Xmx1024m
+      -XX:MaxMetaspaceSize=256m
+      -XX:MaxDirectMemorySize=192m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/bin/playwith-talk-service.jar
+      --logging.file.name=/app/logs/playwith-talk-service.log
+    deploy:
+      # global 模式：每个可用主机 1 个实例（副本数随节点数自动伸缩，新增节点自动扩容）
+      mode: global
+      labels:
+        # 注册到 Traefik 入口代理：TCP 透传 9998 → 本服务
+        - "traefik.enable=true"
+        - "traefik.tcp.routers.talk.entrypoints=talk"
+        - "traefik.tcp.routers.talk.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.talk.service=talk-svc"
+        - "traefik.tcp.services.talk-svc.loadbalancer.server.port=9998"
+      resources:
+        limits:
+          memory: 1792M
+        reservations:
+          memory: 512M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  # playwith-voiceroom-service (JDK 17)
+  playwith-voiceroom-service:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-voiceroom-service:latest
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - ./logs/playwith-voiceroom-service:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -javaagent:/app/skywalking-agent/skywalking-agent.jar
+      -Dskywalking.agent.service_name=swarm-playwith-voiceroom-service
+      -Dskywalking.collector.backend_service=${OAP_ADDR}
+      -Xms512m
+      -Xmx1024m
+      -XX:MaxMetaspaceSize=256m
+      -XX:MaxDirectMemorySize=384m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/bin/playwith-voiceroom-service.jar
+      --logging.file.name=/app/logs/playwith-voiceroom-service.log
+    deploy:
+      # global 模式：每个可用主机 1 个实例（副本数随节点数自动伸缩，新增节点自动扩容）
+      mode: global
+      labels:
+        # 注册到 Traefik 入口代理：TCP 透传 9997 → 本服务
+        - "traefik.enable=true"
+        - "traefik.tcp.routers.voiceroom.entrypoints=voiceroom"
+        - "traefik.tcp.routers.voiceroom.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.voiceroom.service=voiceroom-svc"
+        - "traefik.tcp.services.voiceroom-svc.loadbalancer.server.port=9997"
+      resources:
+        limits:
+          memory: 2048M
+        reservations:
+          memory: 512M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  # playwith-gateway (JDK 8)
+  playwith-gateway:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-gateway:latest
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - ./logs/playwith-gateway:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -javaagent:/app/skywalking-agent/skywalking-agent.jar
+      -Dskywalking.agent.service_name=swarm-playwith-gateway
+      -Dskywalking.collector.backend_service=${OAP_ADDR}
+      -Xms512m
+      -Xmx768m
+      -XX:MaxMetaspaceSize=192m
+      -XX:MaxDirectMemorySize=384m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/bin/playwith-gateway.jar
+      --logging.file.name=/app/logs/playwith-gateway.log
+    deploy:
+      # global 模式：每个可用主机 1 个实例（副本数随节点数自动伸缩，新增节点自动扩容）
+      mode: global
+      resources:
+        limits:
+          memory: 1536M
+        reservations:
+          memory: 512M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  # ═══════════════════════════════════════════════
+  # Nginx 前端/代理服务
+  # ═══════════════════════════════════════════════
+
+  # playwith-h5 (H5 活动页面)
+  h5-nginx:
+    image: nginx:alpine
+    volumes:
+      - ./conf/nginx/playwith-h5.conf:/etc/nginx/conf.d/playwith-h5.conf:ro
+      - ./data/nginx/h5_app:/usr/share/nginx/h5_app
+      - ./data/nginx/xdcy_activity:/usr/share/nginx/xdcy_activity
+      - ./data/nginx/xdcy_customer:/usr/share/nginx/xdcy_customer
+      - ./data/nginx/xdcy_share:/usr/share/nginx/xdcy_share
+    command: ["sh", "-c", "rm -f /etc/nginx/conf.d/default.conf && nginx -g 'daemon off;'"]
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      # global 模式：每个可用主机 1 个实例
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+
+  # Vue3 管理后台前端（配置与 html 已打入镜像，主 nginx /vue3/ 反代至此）
+  vue3-nginx:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-vue3:latest
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      # global 模式：每个可用主机 1 个实例
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+
+  # Nginx 前端（Vue2 HTML 与站点配置，不对外暴露端口，由 traefik 代理）
+  nginx:
+    image: ${HARBOR_REGISTRY:-harbor.xingyueciyuan.com:5000}/playwith/playwith-frontend:latest
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      # global 模式：每个可用主机 1 个实例
+      mode: global
+      labels:
+        # 注册到 Traefik 入口代理：80 端口 HTTP 整体转发给本服务，
+        # 原有路由逻辑（/vue3/、/sqx_fast/、H5 等）保持不变
+        - "traefik.enable=true"
+        - "traefik.http.routers.frontend.entrypoints=web"
+        - "traefik.http.routers.frontend.rule=PathPrefix(`/`)"
+        - "traefik.http.routers.frontend.service=frontend-svc"
+        - "traefik.http.services.frontend-svc.loadbalancer.server.port=80"
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+
+  # ═══════════════════════════════════════════════
+  # Traefik 入口代理（唯一对外暴露端口的服务）
+  # ═══════════════════════════════════════════════
+
+  # 所有对外端口（80/9997/9998/9999）只由 traefik 发布，其余服务均不映射端口，
+  # 仅通过 overlay 内网互通。静态配置挂载 conf/traefik/traefik.yml，
+  # 各服务的路由通过 deploy.labels（traefik.*）注册，Traefik 经 docker.sock 自动发现。
+  traefik:
+    image: traefik:v3
     ports:
-      - target: 8080
-        published: 8080
-        mode: ingress
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 90s
+      - "80:80"
+      - "9999:9999"
+      - "9998:9998"
+      - "9997:9997"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./conf/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+
+  # ═══════════════════════════════════════════════
+  # Promtail 日志采集（Loki）
+  # ═══════════════════════════════════════════════
+
+  # Promtail 日志采集（global 模式：每个节点一个实例，采集本节点挂载日志）
+  promtail:
+    image: grafana/promtail:2.5.0
+    command:
+      - -config.file=/etc/promtail/config.yml
+      - -config.expand-env
+    environment:
+      - PROMTAIL_JAVA_JOB=${PROMTAIL_JAVA_JOB}
+      - PROMTAIL_NGINX_JOB=${PROMTAIL_NGINX_JOB}
+      - PROMTAIL_GATEWAY_SERVICE=${PROMTAIL_GATEWAY_SERVICE}
+      - PROMTAIL_SERVICE_SERVICE=${PROMTAIL_SERVICE_SERVICE}
+      - PROMTAIL_TALK_SERVICE=${PROMTAIL_TALK_SERVICE}
+      - PROMTAIL_VOICEROOM_SERVICE=${PROMTAIL_VOICEROOM_SERVICE}
+      - PROMTAIL_NGINX_SERVICE=${PROMTAIL_NGINX_SERVICE}
+    volumes:
+      - ./conf/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - ./logs/playwith-gateway:/logs/playwith-gateway:ro
+      - ./logs/playwith-service:/logs/playwith-service:ro
+      - ./logs/playwith-talk-service:/logs/playwith-talk-service:ro
+      - ./logs/playwith-voiceroom-service:/logs/playwith-voiceroom-service:ro
+      - ./logs/nginx:/logs/nginx:ro
     logging:
       driver: json-file
       options:
         max-size: "100m"
-        max-file: "5"
+        max-file: "3"
     deploy:
-      replicas: 2
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
       update_config:
         parallelism: 1
         delay: 10s
-        order: stop-first
+        order: start-first
         failure_action: rollback
-      rollback_config:
-        parallelism: 1
-        delay: 5s
-        order: stop-first
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 3
-      placement:
-        max_replicas_per_node: 1
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2G
-        reservations:
-          cpus: "1.0"
-          memory: 1G
-    networks:
-      - prod-net
 
+# ═══════════════════════════════════════════════
+# 网络
+# ═══════════════════════════════════════════════
 networks:
-  prod-net:
+  default:
     driver: overlay
-    attachable: true
+    # 显式命名，供 Traefik providers.docker.network 引用（栈名固定为 playwith）
+    name: playwith_default
