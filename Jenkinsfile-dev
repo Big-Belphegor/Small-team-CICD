@@ -18,13 +18,15 @@ pipeline {
     }
 
     environment {
-        IMAGE_REGISTRY   = 'harbor.xingyueciyuan.com:5000'
+        IMAGE_REGISTRY   = 'harbor.dev.local:8090'
         IMAGE_NAMESPACE  = 'dev'
         IMAGE_REPO       = 'playwith'
         GIT_CRED         = 'git-https-auth'
-        HARBOR_CRED      = 'dev-playwith-harbor'
+        HARBOR_CRED      = 'harbor-auth'
         GIT_REPO_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
-        COMPOSE_FILE     = 'docker-compose/docker-compose-dev.yml'
+        MANIFEST_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
+        COMPOSE_FILE     = 'xycy-devops/docker-compose/docker-compose-dev.yml'
+        DOCKER_FILE      = 'xycy-devops/docker/service/Dockerfile'
         STACK_NAME       = 'dev-playwith'
         DOWNSTREAM_JOB   = 'std-playwith'
     }
@@ -73,6 +75,25 @@ pipeline {
             }
         }
 
+        stage('Get Devops Configs') {
+            steps {
+                script {
+                    echo "获取 Devops 模版文件"
+                    dir('xycy-devops') {
+                        checkout([
+                            $class: 'GitSCM',
+                            branches: [[name: "*/master"]],
+                            userRemoteConfigs: [[
+                                url: env.MANIFEST_URL,
+                                credentialsId: env.GIT_CRED
+                            ]]
+                        ])
+                    }
+                    sh "pwd && ls"
+                }
+            }
+        }
+
         stage('Maven Build') {
             steps {
                 sh '''
@@ -92,23 +113,12 @@ pipeline {
 
         stage('Docker Build') {
             steps {
-                echo "获取 Devops 模版文件"
-                dir('xycy-devops') {
-                    checkout([
-                        $class: 'GitSCM',
-                        branches: [[name: "*/master"]],
-                        userRemoteConfigs: [[
-                            url: 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git',
-                            credentialsId: env.GIT_CRED
-                        ]]
-                    ])
-                }
                 sh """
                     docker build \
                         --build-arg JAR_PATH=${env.IMAGE_REPO}/${env.IMAGE_REPO}-service/target \
                         --build-arg SERVICE_NAME=${env.IMAGE_REPO} \
                         -t ${env.IMAGE_REF} \
-                        -f xycy-devops/docker/service/Dockerfile .
+                        -f ${env.DOCKER_FILE} .
                 """
                 sh "docker image inspect ${env.IMAGE_REF} > /dev/null"
             }
