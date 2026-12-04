@@ -10,7 +10,7 @@ services:
       - "mysql:${MYSQL_HOST}"
       - "rabbitmq:${RABBITMQ_HOST}"
     volumes:
-      - /home/jenkins/serivces/logs/java-java:/app/logs
+      - /home/jenkins/serivces/logs/playwith-service:/app/logs
     environment:
       - TZ=Asia/Shanghai
     command: >
@@ -41,17 +41,196 @@ services:
     deploy:
       mode: global
       labels:
-        # 注册到 Traefik 入口代理：TCP 透传 9999 → 本服务
         - "traefik.enable=true"
-        - "traefik.tcp.routers.java.entrypoints=java"
-        - "traefik.tcp.routers.java.rule=HostSNI(`*`)"
-        - "traefik.tcp.routers.java.java=java-svc"
-        - "traefik.tcp.services.java-svc.loadbalancer.server.port=9999"
+        - "traefik.tcp.routers.playwith.entrypoints=playwith"
+        - "traefik.tcp.routers.playwith.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.playwith.service=playwith-svc"
+        - "traefik.tcp.services.playwith-svc.loadbalancer.server.port=9999"
       resources:
         limits:
           memory: 4096M
         reservations:
           memory: 1024M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  playwith-talk-service:
+    image: ${playwith-talk}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - /home/jenkins/serivces/logs/playwith-talk-service:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -Xms512m
+      -Xmx1024m
+      -XX:MaxMetaspaceSize=256m
+      -XX:MaxDirectMemorySize=192m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/playwith-talk-service.jar
+      --logging.file.name=/app/logs/playwith-talk-service.log
+    deploy:
+      mode: global
+      labels:
+        - "traefik.enable=true"
+        - "traefik.tcp.routers.talk.entrypoints=talk"
+        - "traefik.tcp.routers.talk.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.talk.service=talk-svc"
+        - "traefik.tcp.services.talk-svc.loadbalancer.server.port=9998"
+      resources:
+        limits:
+          memory: 1792M
+        reservations:
+          memory: 512M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  playwith-voiceroom-service:
+    image: ${playwit-voiceroom}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - /home/jenkins/serivces/logs/playwith-voiceroom-service:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -Xms512m
+      -Xmx1024m
+      -XX:MaxMetaspaceSize=256m
+      -XX:MaxDirectMemorySize=384m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/playwith-voiceroom-service.jar
+      --logging.file.name=/app/logs/playwith-voiceroom-service.log
+    deploy:
+      mode: global
+      labels:
+        - "traefik.enable=true"
+        - "traefik.tcp.routers.voiceroom.entrypoints=voiceroom"
+        - "traefik.tcp.routers.voiceroom.rule=HostSNI(`*`)"
+        - "traefik.tcp.routers.voiceroom.service=voiceroom-svc"
+        - "traefik.tcp.services.voiceroom-svc.loadbalancer.server.port=9997"
+      resources:
+        limits:
+          memory: 2048M
+        reservations:
+          memory: 512M
+      update_config:
+        parallelism: 1
+        delay: 60s
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        window: 120s
+
+  playwith-gateway:
+    image: ${playwith-gateway}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    extra_hosts:
+      - "redis:${REDIS_HOST}"
+      - "mysql:${MYSQL_HOST}"
+      - "rabbitmq:${RABBITMQ_HOST}"
+    volumes:
+      - /home/jenkins/serivces/logs/playwith-gateway:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+    command: >
+      java
+      -Xms512m
+      -Xmx768m
+      -XX:MaxMetaspaceSize=192m
+      -XX:MaxDirectMemorySize=384m
+      -Xss512k
+      -XX:+HeapDumpOnOutOfMemoryError
+      -XX:HeapDumpPath=/app/logs
+      -Djava.awt.headless=true
+      -Dawt.useSystemAAFontSettings=on
+      -Dswing.aatext=true
+      -Dsun.java2d.pmoffscreen=true
+      -Dfile.encoding=UTF-8
+      -Dsun.jnu.encoding=UTF-8
+      -Duser.language=zh
+      -Duser.region=CN
+      -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE}
+      -DNACOS_ADDR=${NACOS_ADDR}
+      -DNACOS_USERNAME=${NACOS_USERNAME}
+      -DNACOS_PASSWORD=${NACOS_PASSWORD}
+      -DNACOS_NAMESPACE=${NACOS_NAMESPACE}
+      -jar
+      /app/playwith-gateway.jar
+      --logging.file.name=/app/logs/playwith-gateway.log
+    deploy:
+      mode: global
+      resources:
+        limits:
+          memory: 1536M
+        reservations:
+          memory: 512M
       update_config:
         parallelism: 1
         delay: 60s
@@ -71,7 +250,7 @@ services:
       - "9997:9997"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./conf/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - /home/jenkins/serivces/config/traefik.yml:/etc/traefik/traefik.yml:ro
     environment:
       - TZ=Asia/Shanghai
     deploy:
@@ -89,5 +268,4 @@ services:
 networks:
   default:
     driver: overlay
-    # 显式命名，供 Traefik providers.docker.network 引用（栈名固定为 java）
     name: playwith_default
