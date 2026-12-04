@@ -62,7 +62,7 @@ services:
         window: 120s
 
   playwith-talk-service:
-    image: ${playwith-talk}
+    image: ${playwithtalk}
     ulimits:
       nofile:
         soft: 65536
@@ -124,7 +124,7 @@ services:
         window: 120s
 
   playwith-voiceroom-service:
-    image: ${playwit-voiceroom}
+    image: ${playwitvoiceroom}
     ulimits:
       nofile:
         soft: 65536
@@ -186,7 +186,7 @@ services:
         window: 120s
 
   playwith-gateway:
-    image: ${playwith-gateway}
+    image: ${playwithgateway}
     ulimits:
       nofile:
         soft: 65536

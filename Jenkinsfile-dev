@@ -114,12 +114,31 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
+        stage('Docker Build - PlanA') {
+            when {
+                expression { env.IMAGE_REPO != 'playwith-gateway' }
+            }
             steps {
                 sh """
                     docker build \
                         --build-arg JAR_PATH=${env.IMAGE_REPO}/${env.IMAGE_REPO}-service/target \
                         --build-arg SERVICE_NAME=${env.IMAGE_REPO}-service \
+                        -t ${env.IMAGE_REF} \
+                        -f ${env.DOCKER_FILE} .
+                """
+                sh "docker image inspect ${env.IMAGE_REF} > /dev/null"
+            }
+        }
+
+        stage('Docker Build - PlanB') {
+            when {
+                expression { env.IMAGE_REPO == 'playwith-gateway' }
+            }
+            steps {
+                sh """
+                    docker build \
+                        --build-arg JAR_PATH=${env.IMAGE_REPO}/target \
+                        --build-arg SERVICE_NAME=${env.IMAGE_REPO} \
                         -t ${env.IMAGE_REF} \
                         -f ${env.DOCKER_FILE} .
                 """
@@ -152,6 +171,8 @@ pipeline {
         stage('Deploy stack') {
             steps {
                 script {
+                    // 标识服务在docker-compose.yaml中替换image
+                    def IMAGEPOINT = env.SERVICE_NAME.replaceAll('-', '')
                     withCredentials([usernamePassword(
                         credentialsId: env.HARBOR_CRED,
                         usernameVariable: 'HARBOR_USER',
@@ -165,7 +186,7 @@ pipeline {
                                 set +a
                                 set -eu
                                 printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
-                                ${env.IMAGE_REPO}=${env.IMAGE_REF} docker stack deploy \
+                                ${IMAGEPOINT}=${env.IMAGE_REF} docker stack deploy \
                                     --with-registry-auth \
                                     --compose-file ${env.COMPOSE_FILE} \
                                     ${env.STACK_NAME}
