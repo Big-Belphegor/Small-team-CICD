@@ -195,12 +195,18 @@ pipeline {
                                 IMAGE_REF="${env.IMAGE_REF}"
                                 IMAGE_PREFIX="${imagePrefix}"
 
+                                echo "替换前:"
+                                grep -n "image:.*${imagePrefix}" "\$COMPOSE_FILE" || true
+
                                 # 更新匹配镜像版本
                                 sed -i.bak -E "s|(image:[[:space:]]*)${imagePrefix}[^[:space:]]*|\\1${env.IMAGE_REF}|g" "\$COMPOSE_FILE"
 
+                                echo "替换后:"
+                                grep -n "image:.*${imagePrefix}" "\$COMPOSE_FILE" || true
+
                                 # 校验版本
-                                grep -q "image:[[:space:]]*${imagePrefix}" "\$COMPOSE_FILE" \\
-                                    || { echo "sed 未匹配到目标镜像: \$IMAGE_PREFIX" >&2; exit 1; }
+                                grep -qF "image: ${env.IMAGE_REF}" "\$COMPOSE_FILE" \
+                                    || { echo "未找到新镜像: ${env.IMAGE_REF}" >&2; exit 1; }
                                 rm -f "\${COMPOSE_FILE}.bak"
 
                                 # Harbor认证&部署
@@ -220,20 +226,8 @@ pipeline {
             }
         }
 
-        stage('Update Manifest Git Repo (Update Image Tag)') {
+        stage('Update Image Tag') {
             steps {
-                dir("${MANIFEST_LOCAL_DIR}") {
-                    checkout scmGit(
-                        branches: [[name: "master"]],
-                        userRemoteConfigs: [
-                            [
-                                url: "${env.MANIFEST_URL}",
-                                credentialsId: "${env.GIT_CRED}"
-                            ]
-                        ],
-                        extensions: [[$class: 'CleanBeforeCheckout']]
-                    )
-                }
                 dir("${MANIFEST_LOCAL_DIR}") {
                     // 用gitUsernamePassword包裹sh块，自动注入git credential helper
                     withCredentials([gitUsernamePassword(credentialsId: "${env.GIT_CRED}")]) {
