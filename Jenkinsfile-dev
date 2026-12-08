@@ -229,7 +229,6 @@ pipeline {
         stage('Update Image Tag') {
             steps {
                 dir("${MANIFEST_LOCAL_DIR}") {
-                    // 用gitUsernamePassword包裹sh块，自动注入git credential helper
                     withCredentials([gitUsernamePassword(credentialsId: "${env.GIT_CRED}")]) {
                         sh '''
                             git config user.name "jenkins-bot"
