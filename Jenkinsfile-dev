@@ -23,17 +23,20 @@ pipeline {
     }
 
     environment {
-        IMAGE_REGISTRY   = 'harbor.dev.local:8090'
-        IMAGE_NAMESPACE  = 'dev'
-        IMAGE_REPO       = "${params.SERVICE_NAME}"
-        GIT_CRED         = 'git-https-auth'
-        HARBOR_CRED      = 'harbor-auth'
-        GIT_REPO_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
-        MANIFEST_URL     = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
-        COMPOSE_FILE     = 'xycy-devops/docker-compose/java/docker-compose-dev.yml'
-        DOCKER_FILE      = 'xycy-devops/docker/java/Dockerfile'
-        ENV_FILE         = 'xycy-devops/env/dev/.env'
-        STACK_NAME       = 'playwith'
+        IMAGE_REGISTRY     = 'harbor.dev.local:8090'
+        IMAGE_NAMESPACE    = 'dev'
+        IMAGE_REPO         = "${params.SERVICE_NAME}"
+        GIT_CRED           = 'git-https-auth'
+        HARBOR_CRED        = 'harbor-auth'
+        GIT_REPO_URL       = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_main_java.git'
+        MANIFEST_URL       = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
+        COMPOSE_FILE       = 'xycy-devops/docker-compose/java/docker-compose-dev.yml'
+        DOCKER_FILE        = 'xycy-devops/docker/java/Dockerfile'
+        ENV_FILE           = 'xycy-devops/env/dev/.env'
+        STACK_NAME         = 'playwith'
+        MANIFEST_LOCAL_DIR = './xycy-devops'
+        MANIFEST_COMPOSE_FILE = 'docker-compose/java/docker-compose-dev.yml'
+
     }
 
     stages {
@@ -83,7 +86,7 @@ pipeline {
             steps {
                 script {
                     echo "获取 Devops 模版文件"
-                    dir('xycy-devops') {
+                    dir("${MANIFEST_LOCAL_DIR}") {
                         checkout([
                             $class: 'GitSCM',
                             branches: [[name: "*/master"]],
@@ -212,6 +215,35 @@ pipeline {
                         } finally {
                             sh "docker logout ${env.IMAGE_REGISTRY} || true"
                         }
+                    }
+                }
+            }
+        }
+
+        stage('Update Manifest Git Repo (Update Image Tag)') {
+            steps {
+                dir("${MANIFEST_LOCAL_DIR}") {
+                    checkout scmGit(
+                        branches: [[name: "master"]],
+                        userRemoteConfigs: [
+                            [
+                                url: "${env.MANIFEST_URL}",
+                                credentialsId: "${env.GIT_CRED}"
+                            ]
+                        ],
+                        extensions: [[$class: 'CleanBeforeCheckout']]
+                    )
+                }
+                dir("${MANIFEST_LOCAL_DIR}") {
+                    // 用gitUsernamePassword包裹sh块，自动注入git credential helper
+                    withCredentials([gitUsernamePassword(credentialsId: "${env.GIT_CRED}")]) {
+                        sh '''
+                            git config user.name "jenkins-bot"
+                            git config user.email "jenkins@test.com"
+                            git add ${MANIFEST_COMPOSE_FILE}
+                            git commit -m "auto update image tag: ${IMAGE_REF} from jenkins build ${BUILD_NUMBER}"
+                            git push origin HEAD:master
+                        '''
                     }
                 }
             }
