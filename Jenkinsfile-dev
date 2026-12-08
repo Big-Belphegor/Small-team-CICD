@@ -171,6 +171,9 @@ pipeline {
         stage('Deploy stack') {
             steps {
                 script {
+                    // 基于Image全称提取替换目标服务名称
+                    def imagePrefix = env.IMAGE_REF.substring(0, env.IMAGE_REF.lastIndexOf(':') + 1)
+
                     withCredentials([usernamePassword(
                         credentialsId: env.HARBOR_CRED,
                         usernameVariable: 'HARBOR_USER',
@@ -178,17 +181,32 @@ pipeline {
                     )]) {
                         try {
                             sh """
-                                set -a
-                                source ${env.ENV_FILE}
-                                set +a
                                 set -eu
-                                # 替换匹配成本次构建镜像
-                                sed -i 's|\${${env.IMAGEPOINT}}|${env.IMAGE_REF}|' ${env.COMPOSE_FILE}
-                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
-                                docker stack deploy \
-                                    --with-registry-auth \
-                                    --compose-file ${env.COMPOSE_FILE} \
-                                    ${env.STACK_NAME}
+
+                                # 注入启动环境变量（. 比 source 更 POSIX）
+                                set -a
+                                . "${env.ENV_FILE}"
+                                set +a
+
+                                COMPOSE_FILE="${env.COMPOSE_FILE}"
+                                IMAGE_REF="${env.IMAGE_REF}"
+                                IMAGE_PREFIX="${imagePrefix}"
+
+                                # 更新匹配镜像版本
+                                sed -i.bak -E "s|(image:[[:space:]]*)${imagePrefix}[^[:space:]]*|\\1${env.IMAGE_REF}|g" "\$COMPOSE_FILE"
+
+                                # 校验版本
+                                grep -q "image:[[:space:]]*${imagePrefix}" "\$COMPOSE_FILE" \\
+                                    || { echo "sed 未匹配到目标镜像: \$IMAGE_PREFIX" >&2; exit 1; }
+                                rm -f "\${COMPOSE_FILE}.bak"
+
+                                # Harbor认证&部署
+                                printf '%s' "\$HARBOR_PASS" | docker login "${env.IMAGE_REGISTRY}" -u "\$HARBOR_USER" --password-stdin
+                                docker stack deploy \\
+                                    --with-registry-auth \\
+                                    --resolve-image always \\
+                                    --compose-file "\$COMPOSE_FILE" \\
+                                    "${env.STACK_NAME}"
                             """
                             waitForStackReady(env.STACK_NAME, 240)
                         } finally {
