@@ -186,7 +186,7 @@ services:
         window: 120s
 
   playwith-gateway:
-    image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261208161126-38a4d60
+    image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261208164220-38a4d60
     ulimits:
       nofile:
         soft: 65536
