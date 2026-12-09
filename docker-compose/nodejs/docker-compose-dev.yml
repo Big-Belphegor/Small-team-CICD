@@ -3,6 +3,8 @@ services:
     image: harbor.dev.local:8090/dev/playwith-admin-vue:v1.0.0-20261209162813-300b3b6
     environment:
       - TZ=Asia/Shanghai
+    networks:
+      - playwith_default
     volumes:
       - /home/jenkins/services/logs/playwith-admin-vue:/var/log/nginx
     deploy:
