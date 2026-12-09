@@ -174,12 +174,6 @@ pipeline {
                         try {
                             sh """
                                 set -eu
-
-                                # 注入启动环境变量
-                                set -a
-                                . "${env.ENV_FILE}"
-                                set +a
-
                                 COMPOSE_FILE="${env.COMPOSE_FILE}"
                                 IMAGE_REF="${env.IMAGE_REF}"
                                 IMAGE_PREFIX="${imagePrefix}"
