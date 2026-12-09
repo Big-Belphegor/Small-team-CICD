@@ -4,7 +4,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
     volumes:
-      - /home/jenkins/serivces/logs/playwith-admin-vue:/var/log/nginx
+      - /home/jenkins/services/logs/playwith-admin-vue:/var/log/nginx
     deploy:
       labels:
         - "traefik.enable=true"
