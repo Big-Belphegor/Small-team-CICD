@@ -1,0 +1,324 @@
+pipeline {
+    agent {
+        label 'linux-node-002'
+    }
+
+    parameters {
+        string(name: 'BRANCH', defaultValue: 'develop',
+               description: '代码分支：默认 develop，输入其他分支将覆盖默认值，如 release/1.0.0')
+        string(name: 'VERSION', defaultValue: '',
+               description: '版本号，手动输入，如 1.0.0（流水线自动拼接为 v1.0.0）')
+        choice(
+            name: 'SERVICE_NAME',
+            choices: ['playwith-admin-vue'],
+            description: '选择部署服务名称'
+        )
+    }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '7'))
+        timeout(time: 40, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        IMAGE_REGISTRY     = 'harbor.dev.local:8090'
+        IMAGE_NAMESPACE    = 'dev'
+        IMAGE_REPO         = "${params.SERVICE_NAME}"
+        GIT_CRED           = 'git-https-auth'
+        HARBOR_CRED        = 'harbor-auth'
+        GIT_REPO_URL       = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/playwith_admin_vue.git'
+        MANIFEST_URL       = 'https://codeup.aliyun.com/68748ea26024b2147d8a27a0/xycy-devops.git'
+        COMPOSE_FILE       = 'xycy-devops/docker-compose/nodejs/docker-compose-dev.yml'
+        DOCKER_FILE        = 'xycy-devops/docker/nodejs/Dockerfile'
+        STACK_NAME         = 'playwith-admin-vue'
+        MANIFEST_LOCAL_DIR = './xycy-devops'
+        MANIFEST_COMPOSE_FILE = 'docker-compose/nodejs/docker-compose-dev.yml'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    env.RESOLVED_BRANCH = resolveBranch(params.BRANCH)
+                    echo "代码分支：${env.RESOLVED_BRANCH}（参数默认 develop，可被覆盖）"
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "*/${env.RESOLVED_BRANCH}"]],
+                        userRemoteConfigs: [[
+                            url: env.GIT_REPO_URL,
+                            credentialsId: env.GIT_CRED
+                        ]]
+                    ])
+                    env.GIT_COMMIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    echo "提交：${env.GIT_COMMIT_SHA}"
+                }
+            }
+        }
+
+        stage('Validate VERSION') {
+            steps {
+                script {
+                    env.VERSION_RAW = requireVersion(params.VERSION)
+                    echo "版本号: v${env.VERSION_RAW}"
+                }
+            }
+        }
+
+        stage('Resolve Image Tag') {
+            steps {
+                script {
+                    env.GIT_SHORT  = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.BUILD_TS   = sh(script: 'date +%Y%m%d%H%M%S', returnStdout: true).trim()
+                    env.IMAGE_TAG  = "v${env.VERSION_RAW}-${env.BUILD_TS}-${env.GIT_SHORT}"
+                    env.IMAGE_REF  = "${env.IMAGE_REGISTRY}/${env.IMAGE_NAMESPACE}/${env.IMAGE_REPO}:${env.IMAGE_TAG}"
+                    assertTagUsable(env.IMAGE_TAG, env.IMAGE_REF)
+                    echo "短哈希：${env.GIT_SHORT} | 构建时间戳：${env.BUILD_TS}"
+                    echo "镜像全称：${env.IMAGE_REF}"
+                }
+            }
+        }
+
+        stage('Get Devops Configs') {
+            steps {
+                script {
+                    echo "获取 Devops 模版文件"
+                    dir("${MANIFEST_LOCAL_DIR}") {
+                        checkout([
+                            $class: 'GitSCM',
+                            branches: [[name: "*/master"]],
+                            userRemoteConfigs: [[
+                                url: env.MANIFEST_URL,
+                                credentialsId: env.GIT_CRED
+                            ]]
+                        ])
+                    }
+                }
+            }
+        }
+
+        stage('NPM Build') {
+            steps {
+                script {
+                    sh '''
+                        docker run --rm \
+                            --cgroupns host \
+                            -v "$WORKSPACE":/workspace \
+                            -v /home/jenkins/npm-cache:/npm-cache \
+                            -w /workspace \
+                            -u "$(id -u):$(id -g)" \
+                            -e HOME=/tmp \
+                            -e npm_config_cache=/npm-cache \
+                            node:20-slim \
+                            sh -c '
+                                cd peiwan-admin &&
+                                rm -rf dist &&
+                                npm config set registry https://registry.npmmirror.com &&
+                                npm install --prefer-offline --no-audit --no-fund &&
+                                npm run build &&
+                                cp /workspace/MP_verify_Jc6OEdL14nBh4Uk0.txt dist/ &&
+                                cp /workspace/face.html dist/ &&
+                                cp /workspace/xycy_home.html dist/
+                            '
+                        pwd && ls
+                    '''
+                }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh """
+                    docker build \
+                        -t ${env.IMAGE_REF} \
+                        -f ${env.DOCKER_FILE} .
+                """
+                sh "docker image inspect ${env.IMAGE_REF} > /dev/null"
+            }
+        }
+
+        stage('Push to Harbor') {
+            steps {
+                script {
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set +x
+                                printf '%s' "\$HARBOR_PASS" | docker login ${env.IMAGE_REGISTRY} -u "\$HARBOR_USER" --password-stdin
+                                docker push ${env.IMAGE_REF}
+                            """
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy stack') {
+            steps {
+                script {
+                    // 基于Image全称提取替换目标服务名称
+                    def imagePrefix = env.IMAGE_REF.substring(0, env.IMAGE_REF.lastIndexOf(':') + 1)
+
+                    withCredentials([usernamePassword(
+                        credentialsId: env.HARBOR_CRED,
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )]) {
+                        try {
+                            sh """
+                                set -eu
+
+                                # 注入启动环境变量
+                                set -a
+                                . "${env.ENV_FILE}"
+                                set +a
+
+                                COMPOSE_FILE="${env.COMPOSE_FILE}"
+                                IMAGE_REF="${env.IMAGE_REF}"
+                                IMAGE_PREFIX="${imagePrefix}"
+
+                                echo "替换前:"
+                                grep -n "image:.*${imagePrefix}" "\$COMPOSE_FILE" || true
+
+                                # 更新匹配镜像版本
+                                sed -i.bak -E "s|(image:[[:space:]]*)${imagePrefix}[^[:space:]]*|\\1${env.IMAGE_REF}|g" "\$COMPOSE_FILE"
+
+                                echo "替换后:"
+                                grep -n "image:.*${imagePrefix}" "\$COMPOSE_FILE" || true
+
+                                # 校验版本
+                                grep -qF "image: ${env.IMAGE_REF}" "\$COMPOSE_FILE" \
+                                    || { echo "未找到新镜像: ${env.IMAGE_REF}" >&2; exit 1; }
+                                rm -f "\${COMPOSE_FILE}.bak"
+
+                                # Harbor认证&部署
+                                printf '%s' "\$HARBOR_PASS" | docker login "${env.IMAGE_REGISTRY}" -u "\$HARBOR_USER" --password-stdin
+                                docker stack deploy \\
+                                    --with-registry-auth \\
+                                    --resolve-image always \\
+                                    --compose-file "\$COMPOSE_FILE" \\
+                                    "${env.STACK_NAME}"
+                            """
+                            waitForStackReady(env.STACK_NAME, 240)
+                        } finally {
+                            sh "docker logout ${env.IMAGE_REGISTRY} || true"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Update Image Tag') {
+            steps {
+                dir("${MANIFEST_LOCAL_DIR}") {
+                    withCredentials([gitUsernamePassword(credentialsId: "${env.GIT_CRED}")]) {
+                        sh '''
+                            git config user.name "jenkins-bot"
+                            git config user.email "jenkins@test.com"
+                            git add ${MANIFEST_COMPOSE_FILE}
+                            git commit -m "auto update image tag: ${IMAGE_REF} from jenkins build ${BUILD_NUMBER}"
+                            git push origin HEAD:master
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Dev 完成 | 分支 ${env.RESOLVED_BRANCH} | 镜像 ${env.IMAGE_REF}"
+        }
+        failure {
+            echo "Dev 失败 | 分支 ${env.RESOLVED_BRANCH} | 镜像 ${env.IMAGE_REF}"
+        }
+        always {
+            script {
+                if (env.IMAGE_REF) {
+                    sh(script: "docker rmi -f ${env.IMAGE_REF} > /dev/null 2>&1 || true", returnStatus: true)
+                }
+            }
+        }
+    }
+}
+
+// ================= 本地工具函数（自包含，不依赖 Shared Library） =================
+
+/** 分支解析：空值回退 develop，用户输入的分支优先 */
+def resolveBranch(String raw) {
+    String branch = (raw ?: '').trim()
+    if (!branch) {
+        branch = 'develop'
+    }
+    if (branch.contains(' ')) {
+        error("BRANCH 不能包含空格：${branch}")
+    }
+    return branch
+}
+
+/** VERSION 手输校验：必须形如 1.0.0；若误带 v 前缀则自动去除 */
+def requireVersion(String raw) {
+    String version = (raw ?: '').trim()
+    if (!version) {
+        error('VERSION 不能为空：请手动输入版本号，如 1.0.0')
+    }
+    if (version.startsWith('v') || version.startsWith('V')) {
+        version = version.substring(1).trim()
+        echo "已自动去除 VERSION 中的 v 前缀，实际使用：${version}"
+    }
+    List<String> parts = version.split('\\.', -1) as List
+    if (parts.size() != 3 || parts.any { it.isEmpty() || !it.isInteger() }) {
+        error("VERSION 格式非法：${version}，应为 x.y.z，如 1.0.0")
+    }
+    return version
+}
+
+/** 标签兜底校验：禁止 latest / 空标签 */
+def assertTagUsable(String tag, String imageRef) {
+    if (!tag || tag.trim().toLowerCase() == 'latest') {
+        error("禁止使用 latest 或空标签：${imageRef}")
+    }
+}
+
+/** 等待 Swarm Stack 所有服务副本数达标 */
+def waitForStackReady(String stackName, int timeoutSeconds) {
+    int elapsed = 0
+    int step = 6
+    while (elapsed < timeoutSeconds) {
+        String status = sh(
+            script: "docker stack services ${stackName} --format '{{.Name}} {{.Replicas}}' 2>/dev/null || true",
+            returnStdout: true
+        ).trim()
+        if (status) {
+            echo "副本状态（${elapsed}s）：\n${status}"
+            boolean allReady = true
+            for (String line : status.split('\n')) {
+                List<String> tokens = line.trim().split('\\s+') as List
+                if (tokens.size() < 2) {
+                    allReady = false
+                    break
+                }
+                List<String> parts = tokens[-1].split('/') as List
+                if (parts.size() != 2 || (parts[0].trim() as int) < (parts[1].trim() as int)) {
+                    allReady = false
+                    break
+                }
+            }
+            if (allReady) {
+                echo "${stackName} 全部副本已就绪"
+                return
+            }
+        }
+        sleep(time: step, unit: 'SECONDS')
+        elapsed += step
+    }
+    sh "docker stack services ${stackName} || true"
+    error("${stackName} 未在 ${timeoutSeconds}s 内达成期望副本数")
+}
