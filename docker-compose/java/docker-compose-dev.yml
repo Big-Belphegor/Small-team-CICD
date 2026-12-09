@@ -1,6 +1,6 @@
 services:
   playwith-service:
-    image: harbor.dev.local:8090/dev/playwith:v1.0.0-20261209102233-cfc0ede
+    image: harbor.dev.local:8090/dev/playwith:v1.0.0-20261209104633-44ad197
     ulimits:
       nofile:
         soft: 65536
