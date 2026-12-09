@@ -1,0 +1,46 @@
+services:
+  nginx:
+    image: harbor.dev.local:8090/dev/playwith/playwith-frontend:latest
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      mode: global
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.frontend.entrypoints=web"
+        - "traefik.http.routers.frontend.rule=PathPrefix(`/`)"
+        - "traefik.http.routers.frontend.service=frontend-svc"
+        - "traefik.http.services.frontend-svc.loadbalancer.server.port=80"
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+
+  traefik:
+    image: traefik:v3
+    ports:
+      - "80:80"
+      - "9999:9999"
+      - "9998:9998"
+      - "9997:9997"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /home/jenkins/serivces/config/traefik.yml:/etc/traefik/traefik.yml:ro
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      mode: global
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
