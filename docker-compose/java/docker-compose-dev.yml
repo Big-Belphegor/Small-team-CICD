@@ -60,6 +60,9 @@ services:
         condition: on-failure
         delay: 5s
         window: 120s
+      placement:
+        constraints:
+          - "node.labels.type == server-001"
 
   playwith-talk-service:
     image: harbor.dev.local:8090/dev/playwith-talk:v1.0.0-20261208155144-38a4d60
@@ -122,6 +125,9 @@ services:
         condition: on-failure
         delay: 5s
         window: 120s
+      placement:
+        constraints:
+          - "node.labels.type == server-001"
 
   playwith-voiceroom-service:
     image: harbor.dev.local:8090/dev/playwith-voiceroom:v1.0.0-20261204180016-96023af
@@ -184,6 +190,9 @@ services:
         condition: on-failure
         delay: 5s
         window: 120s
+      placement:
+        constraints:
+          - "node.labels.type == server-001"
 
   playwith-gateway:
     image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261209095704-1c1e5b6
@@ -240,6 +249,9 @@ services:
         condition: on-failure
         delay: 5s
         window: 120s
+      placement:
+        constraints:
+          - "node.labels.type == server-001"
 
   traefik:
     image: traefik:v3
@@ -264,6 +276,9 @@ services:
         delay: 10s
         order: start-first
         failure_action: rollback
+      placement:
+        constraints:
+          - "node.labels.type == server-001"
 
 networks:
   default:

@@ -3,6 +3,8 @@ services:
     image: harbor.dev.local:8090/dev/playwith-admin-vue:v1.0.0-20261209155051-300b3b6
     environment:
       - TZ=Asia/Shanghai
+    volumes:
+      - /home/jenkins/serivces/logs/playwith-admin-vue:/var/log/nginx
     deploy:
       mode: global
       labels:
@@ -20,27 +22,10 @@ services:
         delay: 10s
         order: start-first
         failure_action: rollback
+      placement:
+        constraints:
+          - "node.labels.type == web-001"
 
-  traefik:
-    image: traefik:v3
-    ports:
-      - "80:80"
-      - "9999:9999"
-      - "9998:9998"
-      - "9997:9997"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /home/jenkins/serivces/config/traefik.yml:/etc/traefik/traefik.yml:ro
-    environment:
-      - TZ=Asia/Shanghai
-    deploy:
-      mode: global
-      restart_policy:
-        condition: any
-        delay: 5s
-        window: 120s
-      update_config:
-        parallelism: 1
-        delay: 10s
-        order: start-first
-        failure_action: rollback
+networks:                          # ← 新增整段
+  playwith_default:
+    external: true
