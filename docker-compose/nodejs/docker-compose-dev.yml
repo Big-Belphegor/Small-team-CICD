@@ -25,6 +25,6 @@ services:
         constraints:
           - "node.labels.type == web"
 
-networks:                          # ← 新增整段
+networks:
   playwith_default:
     external: true
