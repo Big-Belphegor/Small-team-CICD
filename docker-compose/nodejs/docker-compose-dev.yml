@@ -6,7 +6,6 @@ services:
     volumes:
       - /home/jenkins/serivces/logs/playwith-admin-vue:/var/log/nginx
     deploy:
-      mode: global
       labels:
         - "traefik.enable=true"
         - "traefik.http.routers.frontend.entrypoints=web"
@@ -24,7 +23,7 @@ services:
         failure_action: rollback
       placement:
         constraints:
-          - "node.labels.type == web-001"
+          - "node.labels.type == web"
 
 networks:                          # ← 新增整段
   playwith_default:

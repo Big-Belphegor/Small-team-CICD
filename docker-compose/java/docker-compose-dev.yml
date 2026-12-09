@@ -39,7 +39,6 @@ services:
       /app/playwith-service.jar
       --logging.file.name=/app/logs/playwith-service.log
     deploy:
-      mode: global
       labels:
         - "traefik.enable=true"
         - "traefik.tcp.routers.playwith.entrypoints=playwith"
@@ -62,7 +61,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server-001"
+          - "node.labels.type == server"
 
   playwith-talk-service:
     image: harbor.dev.local:8090/dev/playwith-talk:v1.0.0-20261208155144-38a4d60
@@ -104,7 +103,6 @@ services:
       /app/playwith-talk-service.jar
       --logging.file.name=/app/logs/playwith-talk-service.log
     deploy:
-      mode: global
       labels:
         - "traefik.enable=true"
         - "traefik.tcp.routers.talk.entrypoints=talk"
@@ -127,7 +125,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server-001"
+          - "node.labels.type == server"
 
   playwith-voiceroom-service:
     image: harbor.dev.local:8090/dev/playwith-voiceroom:v1.0.0-20261204180016-96023af
@@ -169,7 +167,6 @@ services:
       /app/playwith-voiceroom-service.jar
       --logging.file.name=/app/logs/playwith-voiceroom-service.log
     deploy:
-      mode: global
       labels:
         - "traefik.enable=true"
         - "traefik.tcp.routers.voiceroom.entrypoints=voiceroom"
@@ -192,7 +189,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server-001"
+          - "node.labels.type == server"
 
   playwith-gateway:
     image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261209095704-1c1e5b6
@@ -234,7 +231,6 @@ services:
       /app/playwith-gateway.jar
       --logging.file.name=/app/logs/playwith-gateway.log
     deploy:
-      mode: global
       resources:
         limits:
           memory: 1536M
@@ -251,7 +247,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server-001"
+          - "node.labels.type == server"
 
   traefik:
     image: traefik:v3
@@ -266,7 +262,6 @@ services:
     environment:
       - TZ=Asia/Shanghai
     deploy:
-      mode: global
       restart_policy:
         condition: any
         delay: 5s
@@ -278,7 +273,7 @@ services:
         failure_action: rollback
       placement:
         constraints:
-          - "node.labels.type == server-001"
+          - "node.labels.type == server"
 
 networks:
   default:
