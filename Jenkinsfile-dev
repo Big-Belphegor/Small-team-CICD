@@ -36,7 +36,6 @@ pipeline {
         STACK_NAME         = 'playwith'
         MANIFEST_LOCAL_DIR = './xycy-devops'
         MANIFEST_COMPOSE_FILE = 'docker-compose/java/docker-compose-dev.yml'
-
     }
 
     stages {
@@ -186,7 +185,7 @@ pipeline {
                             sh """
                                 set -eu
 
-                                # 注入启动环境变量（. 比 source 更 POSIX）
+                                # 注入启动环境变量
                                 set -a
                                 . "${env.ENV_FILE}"
                                 set +a
