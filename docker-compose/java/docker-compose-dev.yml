@@ -61,7 +61,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server"
+          - "node.labels.type == service"
 
   playwith-talk-service:
     image: harbor.dev.local:8090/dev/playwith-talk:v1.0.0-20261208155144-38a4d60
@@ -125,7 +125,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server"
+          - "node.labels.type == service"
 
   playwith-voiceroom-service:
     image: harbor.dev.local:8090/dev/playwith-voiceroom:v1.0.0-20261204180016-96023af
@@ -189,7 +189,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server"
+          - "node.labels.type == service"
 
   playwith-gateway:
     image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261209095704-1c1e5b6
@@ -247,7 +247,7 @@ services:
         window: 120s
       placement:
         constraints:
-          - "node.labels.type == server"
+          - "node.labels.type == service"
 
   traefik:
     image: traefik:v3
@@ -273,7 +273,7 @@ services:
         failure_action: rollback
       placement:
         constraints:
-          - "node.labels.type == server"
+          - "node.labels.type == service"
 
 networks:
   default:
