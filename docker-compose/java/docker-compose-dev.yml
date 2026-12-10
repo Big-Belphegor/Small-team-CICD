@@ -277,5 +277,5 @@ services:
 
 networks:
   default:
-    driver: overlay
-    name: playwith_default
+    external: true
+    name: playwith
