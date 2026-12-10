@@ -128,7 +128,7 @@ services:
           - "node.labels.type == service"
 
   playwith-voiceroom-service:
-    image: harbor.dev.local:8090/dev/playwith-voiceroom:v1.0.0-20261210162415-336eefc
+    image: harbor.dev.local:8090/dev/playwith-voiceroom:v1.0.0-20261210170421-0488668
     ulimits:
       nofile:
         soft: 65536
