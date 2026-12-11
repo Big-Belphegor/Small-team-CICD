@@ -1,6 +1,6 @@
 services:
   nginx:
-    image: harbor.dev.local:8090/dev/playwith-admin-vue:v1.0.0-20261210162656-af2b3d2
+    image: harbor.dev.local:8090/dev/playwith-admin-vue:v1.0.0-20261211102048-e1b51a2
     environment:
       - TZ=Asia/Shanghai
     networks:
