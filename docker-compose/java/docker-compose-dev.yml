@@ -192,7 +192,7 @@ services:
           - "node.labels.type == service"
 
   playwith-gateway:
-    image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261210171805-0488668
+    image: harbor.dev.local:8090/dev/playwith-gateway:v1.0.0-20261211101624-e6fb881
     ulimits:
       nofile:
         soft: 65536
