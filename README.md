@@ -10,7 +10,7 @@ Dev 构建镜像 → Std/Prod 通过 Retag 晋升 → Docker Swarm 双节点部�
 ## 目录结构
 
 ```
-xycy-devops/
+devops/
 ├── Jenkinsfile-dev              # Dev Job：构建 + 推送 dev + 部署 dev-stack + 触发 std-job
 ├── Jenkinsfile-std              # Std Job：Retag dev→std + 部署 std-stack
 ├── Jenkinsfile-prod             # Prod Job：Retag std→prod + 记录上一版本 + 部署 prod-stack
