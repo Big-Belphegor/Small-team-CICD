@@ -1,4 +1,4 @@
-# xycy-devops Jenkins CI/CD 需求文档（精简版）
+# Small-team-devops Jenkins CI/CD 需求文档（精简版）
 
 > 版本 v2｜基于需求变更重写
 > 核心变更：取消 Shared Library；镜像名改为 `v{版本}-{日期}-{短哈希}`；VERSION 手动输入；分支参数化。
@@ -59,7 +59,7 @@
 ## 6. 目录结构
 
 ```
-xycy-devops/
+devops/
 ├── Jenkinsfile-dev               # Dev Job：构建 + 推送 + 部署 + 触发 Std
 ├── Jenkinsfile-std               # Std Job：Retag dev→std + 部署
 ├── Jenkinsfile-prod              # Prod Job：Retag std→prod + 记录 Tag + 部署
