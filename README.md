@@ -1,4 +1,4 @@
-# xycy-devops
+# small-team-devops
 
 Jenkins CI/CD for Java Spring Boot（v2）。
 Dev 构建镜像 → Std/Prod 通过 Retag 晋升 → Docker Swarm 双节点部署，Harbor 按命名空间隔离。
